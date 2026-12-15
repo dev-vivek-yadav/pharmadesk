@@ -9,6 +9,8 @@ namespace App\Models;
 use Carbon\Carbon;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -63,8 +65,9 @@ use Illuminate\Notifications\Notifiable;
  *
  * @package App\Models
  */
-class User extends Authenticatable implements FilamentUser
+class User extends Authenticatable implements FilamentUser, MustVerifyEmail
 {
+	use MustVerifyEmailTrait;
 	use Notifiable;
 	use SoftDeletes;
 	protected $table = 'users';
@@ -95,6 +98,32 @@ class User extends Authenticatable implements FilamentUser
 	public function canAccessPanel(Panel $panel): bool
 	{
 		return (bool) $this->is_active;
+	}
+
+	public function hasVerifiedEmail(): bool
+	{
+		if (empty($this->email) && ! empty($this->phone)) {
+			return true;
+		}
+
+		return ! is_null($this->email_verified_at);
+	}
+
+	public function hasVerifiedPhone(): bool
+	{
+		return ! is_null($this->phone_verified_at);
+	}
+
+	public function markPhoneAsVerified(): bool
+	{
+		return $this->forceFill([
+			'phone_verified_at' => $this->freshTimestamp(),
+		])->save();
+	}
+
+	public function mobile_otps()
+	{
+		return $this->hasMany(MobileOtp::class);
 	}
 
 	public function account_deletion_requests()

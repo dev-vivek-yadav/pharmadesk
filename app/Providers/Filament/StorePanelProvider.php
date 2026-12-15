@@ -2,6 +2,12 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Pages\Auth\Login;
+use App\Filament\Pages\Auth\Register;
+use App\Filament\Pages\Auth\RequestPasswordReset;
+use App\Filament\Pages\Auth\ResetPassword;
+use App\Filament\Pages\Auth\VerifyMobile;
+use App\Http\Middleware\EnsurePhoneIsVerified;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -16,6 +22,7 @@ use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
@@ -27,7 +34,12 @@ class StorePanelProvider extends PanelProvider
             ->default()
             ->id('store')
             ->path('store')
-            ->login()
+            ->login(Login::class)
+            ->registration(Register::class)
+            ->passwordReset(RequestPasswordReset::class, ResetPassword::class)
+            // ->emailVerification()
+            ->authGuard('web')
+            ->font('Instrument Sans')
             ->colors([
                 'primary' => Color::Amber,
             ])
@@ -36,6 +48,11 @@ class StorePanelProvider extends PanelProvider
             ->pages([
                 Dashboard::class,
             ])
+            ->routes(function () {
+                Route::get('/mobile-verification', VerifyMobile::class)
+                    ->middleware(['auth'])
+                    ->name('pages.mobile-verification');
+            })
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
             ->widgets([
                 AccountWidget::class,
@@ -54,6 +71,7 @@ class StorePanelProvider extends PanelProvider
             ])
             ->authMiddleware([
                 Authenticate::class,
+                EnsurePhoneIsVerified::class,
             ]);
     }
 }
