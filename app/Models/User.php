@@ -8,8 +8,10 @@ namespace App\Models;
 
 use Carbon\Carbon;
 use Filament\Models\Contracts\FilamentUser;
+use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -63,7 +65,7 @@ use Illuminate\Notifications\Notifiable;
  *
  * @package App\Models
  */
-class User extends Authenticatable implements FilamentUser
+class User extends Authenticatable implements FilamentUser, HasTenants
 {
 	use Notifiable;
 	use SoftDeletes;
@@ -72,13 +74,16 @@ class User extends Authenticatable implements FilamentUser
 	protected $casts = [
 		'email_verified_at' => 'datetime',
 		'phone_verified_at' => 'datetime',
+		'otp_expires_at' => 'datetime',
+		'otp_attempts' => 'int',
 		'is_active' => 'bool',
 		'last_login_at' => 'datetime',
 		'password' => 'hashed',
 	];
 
 	protected $hidden = [
-		'password'
+		'password',
+		'otp_code_hash',
 	];
 
 	protected $fillable = [
@@ -88,6 +93,9 @@ class User extends Authenticatable implements FilamentUser
 		'password',
 		'email_verified_at',
 		'phone_verified_at',
+		'otp_code_hash',
+		'otp_expires_at',
+		'otp_attempts',
 		'is_active',
 		'last_login_at'
 	];
@@ -95,6 +103,21 @@ class User extends Authenticatable implements FilamentUser
 	public function canAccessPanel(Panel $panel): bool
 	{
 		return (bool) $this->is_active;
+	}
+
+	public function getTenants(Panel $panel): Collection
+	{
+		return Store::whereHas('organization', function ($q) {
+			$q->where('owner_user_id', $this->id)
+				->orWhereHas('organization_members', function ($mq) {
+					$mq->where('user_id', $this->id)->where('status', 'active');
+				});
+		})->get();
+	}
+
+	public function canAccessTenant(Model $tenant): bool
+	{
+		return $this->getTenants(filament()->getCurrentPanel())->contains($tenant);
 	}
 
 	public function account_deletion_requests()

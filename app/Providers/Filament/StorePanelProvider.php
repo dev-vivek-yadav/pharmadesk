@@ -2,6 +2,9 @@
 
 namespace App\Providers\Filament;
 
+use App\Http\Middleware\EnsureOnboardingCompleted;
+use App\Http\Middleware\EnsurePhoneVerified;
+use App\Models\Store;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -27,9 +30,18 @@ class StorePanelProvider extends PanelProvider
             ->default()
             ->id('store')
             ->path('store')
-            ->login()
+            ->tenant(Store::class, slugAttribute: 'slug')
+            ->brandName('RxDesk Store')
+            ->sidebarCollapsibleOnDesktop()
+            ->navigationGroups([
+                'Store Management',
+                'Compliance & Staff',
+                'Website & Portal',
+                'Billing & Plan',
+                'Settings & Logs',
+            ])
             ->colors([
-                'primary' => Color::Amber,
+                'primary' => Color::Emerald,
             ])
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
@@ -37,10 +49,10 @@ class StorePanelProvider extends PanelProvider
                 Dashboard::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
-            ->widgets([
-                AccountWidget::class,
-                FilamentInfoWidget::class,
-            ])
+            // ->widgets([
+            //     AccountWidget::class,
+            //     FilamentInfoWidget::class,
+            // ])
             ->middleware([
                 DisableBladeIconComponents::class,
                 EncryptCookies::class,
@@ -54,6 +66,13 @@ class StorePanelProvider extends PanelProvider
             ])
             ->authMiddleware([
                 Authenticate::class,
+                EnsurePhoneVerified::class,
+                EnsureOnboardingCompleted::class,
             ]);
+    }
+
+    public function boot(): void
+    {
+        Authenticate::redirectUsing(fn () => route('store.login'));
     }
 }
