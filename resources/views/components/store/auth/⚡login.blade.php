@@ -191,25 +191,31 @@ new #[Layout('layouts.store-auth')] #[Title('Medical Store Login')] class extend
     @endif
 
     <form wire:submit="login" class="space-y-4">
-        <div>
-            <label for="phone" class="block text-sm font-medium leading-6 text-slate-950 mb-1.5">
-                Mobile Number <span class="text-red-600">*</span>
-            </label>
-            <div class="flex rounded-lg bg-white shadow-xs ring-1 ring-inset ring-slate-950/10 focus-within:ring-2 focus-within:ring-inset focus-within:ring-emerald-600 overflow-hidden transition @error('phone') ring-red-600 focus-within:ring-red-600 @enderror">
-                <span class="inline-flex items-center px-3 bg-slate-50 text-slate-500 text-sm font-medium border-r border-slate-950/10 select-none">+91</span>
-                <input
-                    id="phone"
-                    type="tel"
-                    inputmode="numeric"
-                    maxlength="10"
-                    wire:model.defer="phone"
-                    placeholder="9876543210"
-                    autofocus
-                    class="block w-full border-0 bg-transparent px-3 py-2 text-sm text-slate-950 placeholder:text-slate-400 outline-none"
-                >
-            </div>
-            @error('phone') <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p> @enderror
-        </div>
+       <div>
+    <label for="phone" class="block text-sm font-medium leading-6 text-slate-950 mb-1.5">
+        Mobile Number <span class="text-red-600">*</span>
+    </label>
+
+    <div @class([
+        'flex items-center rounded-lg bg-white shadow-xs ring-1 ring-inset transition',
+        'ring-slate-950/10 focus-within:ring-2 focus-within:ring-emerald-600' => !$errors->has('phone'),
+        'ring-red-600 focus-within:ring-2 focus-within:ring-red-600' => $errors->has('phone'),
+    ])>
+        <label for="phone" class="pl-3 text-sm font-medium text-slate-500 select-none cursor-text">+91</label>
+        <input
+            id="phone"
+            type="tel"
+            inputmode="numeric"
+            maxlength="10"
+            wire:model.defer="phone"
+            placeholder="9876543210"
+            autofocus
+            class="block w-full border-0 bg-transparent pl-2 pr-3 py-2 text-sm text-slate-950 placeholder:text-slate-400 outline-none ring-0 shadow-none focus:ring-0 focus:outline-none focus:shadow-none"
+        >
+    </div>
+
+    @error('phone') <p class="mt-1.5 text-xs font-medium text-red-600">{{ $message }}</p> @enderror
+</div>
 
         @if ($mode === 'password')
             <div>

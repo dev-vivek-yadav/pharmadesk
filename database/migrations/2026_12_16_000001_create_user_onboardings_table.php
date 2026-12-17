@@ -14,7 +14,8 @@ return new class extends Migration
 
         Schema::create('user_onboardings', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('user_id')->unique()->constrained()->cascadeOnDelete();
+            $table->bigInteger('user_id');
+            $table->foreign('user_id')->references('id')->on('users')->cascadeOnDelete();
             $table->unsignedTinyInteger('current_step')->default(1);
             $table->string('business_type', 20)->nullable();
             $table->json('data')->nullable();
