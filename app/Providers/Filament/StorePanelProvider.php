@@ -68,7 +68,8 @@ class StorePanelProvider extends PanelProvider
                 Authenticate::class,
                 EnsurePhoneVerified::class,
                 EnsureOnboardingCompleted::class,
-            ]);
+            ])
+            ->spa();
     }
 
     public function boot(): void

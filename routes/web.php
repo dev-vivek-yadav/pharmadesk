@@ -19,6 +19,9 @@ Route::prefix('store')->name('store.')->group(function () {
         Route::livewire('/onboarding', 'store.onboarding')
             ->middleware('phone.verified')
             ->name('onboarding');
+        Route::livewire('/website-setup', 'store.store-website-setup')
+            // ->middleware('store.onboarding.completed')
+            ->name('website-setup');
     });
 });
 
