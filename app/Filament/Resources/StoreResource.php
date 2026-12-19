@@ -45,18 +45,18 @@ class StoreResource extends Resource
             ->when(! $org, fn (Builder $q) => $q->whereRaw('1 = 0'));
     }
 
-    public static function canCreate(): bool
-    {
-        $user = Auth::user();
-        if (! $user) {
-            return false;
-        }
+    // public static function canCreate(): bool
+    // {
+    //     $user = Auth::user();
+    //     if (! $user) {
+    //         return false;
+    //     }
 
-        $planAccess = app(PlanAccessService::class);
-        $org = $planAccess->currentOrganization($user);
+    //     $planAccess = app(PlanAccessService::class);
+    //     $org = $planAccess->currentOrganization($user);
 
-        return $org ? $planAccess->canAddStore($org) : false;
-    }
+    //     return $org ? $planAccess->canAddStore($org) : false;
+    // }
 
     public static function form(Schema $schema): Schema
     {

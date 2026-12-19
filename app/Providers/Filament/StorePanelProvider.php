@@ -2,9 +2,11 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Widgets\LaunchWebsiteBanner;
 use App\Http\Middleware\EnsureOnboardingCompleted;
 use App\Http\Middleware\EnsurePhoneVerified;
 use App\Models\Store;
+use Filament\Facades\Filament as Ff;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -30,45 +32,48 @@ class StorePanelProvider extends PanelProvider
             ->default()
             ->id('store')
             ->path('store')
-            ->tenant(Store::class, slugAttribute: 'slug')
-            ->brandName('RxDesk Store')
+            ->tenant(Store::class, slugAttribute: 'id')
+            ->brandName(function (): string {
+                return Ff::getTenant()->organization->name;
+            })
             ->sidebarCollapsibleOnDesktop()
-            ->navigationGroups([
-                'Store Management',
-                'Compliance & Staff',
-                'Website & Portal',
-                'Billing & Plan',
-                'Settings & Logs',
-            ])
+            // ->navigationGroups([
+            //     'Store Management',
+            //     'Compliance & Staff',
+            //     'Website & Portal',
+            //     'Billing & Plan',
+            //     'Settings & Logs',
+            // ])
             ->colors([
-                'primary' => Color::Emerald,
-            ])
+                    'primary' => Color::Emerald,
+                ])
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
             ->pages([
-                Dashboard::class,
-            ])
+                    Dashboard::class,
+                ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
-            // ->widgets([
-            //     AccountWidget::class,
-            //     FilamentInfoWidget::class,
-            // ])
+            ->widgets([
+                    // LaunchWebsiteBanner::class,
+                    // AccountWidget::class,
+                    // FilamentInfoWidget::class,
+                ])
             ->middleware([
-                DisableBladeIconComponents::class,
-                EncryptCookies::class,
-                AddQueuedCookiesToResponse::class,
-                StartSession::class,
-                ShareErrorsFromSession::class,
-                PreventRequestForgery::class,
-                AuthenticateSession::class,
-                SubstituteBindings::class,
-                DispatchServingFilamentEvent::class,
-            ])
+                    DisableBladeIconComponents::class,
+                    EncryptCookies::class,
+                    AddQueuedCookiesToResponse::class,
+                    StartSession::class,
+                    ShareErrorsFromSession::class,
+                    PreventRequestForgery::class,
+                    AuthenticateSession::class,
+                    SubstituteBindings::class,
+                    DispatchServingFilamentEvent::class,
+                ])
             ->authMiddleware([
-                Authenticate::class,
-                EnsurePhoneVerified::class,
-                EnsureOnboardingCompleted::class,
-            ])
+                    Authenticate::class,
+                    EnsurePhoneVerified::class,
+                    EnsureOnboardingCompleted::class,
+                ])
             ->spa();
     }
 

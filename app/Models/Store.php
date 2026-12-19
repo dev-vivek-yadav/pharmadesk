@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * Class Store
- * 
+ *
  * @property int $id
  * @property int $organization_id
  * @property string $name
@@ -27,7 +27,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property string|null $deleted_at
- * 
+ *
  * @property Organization $organization
  * @property User|null $user
  * @property Collection|ActivityLog[] $activity_logs

@@ -24,6 +24,8 @@ class TeamMemberResource extends Resource
 
     protected static bool $isScopedToTenant = false;
 
+    protected static bool $shouldRegisterNavigation = false;
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedUsers;
 
     protected static ?string $navigationLabel = 'Team & Staff';

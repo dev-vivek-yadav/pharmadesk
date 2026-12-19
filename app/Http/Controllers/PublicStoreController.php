@@ -6,6 +6,7 @@ use App\Models\Store;
 use App\Models\WebsitePage;
 use App\Models\WebsiteSeoSetting;
 use App\Models\WebsiteSetting;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class PublicStoreController extends Controller
@@ -36,6 +37,23 @@ class PublicStoreController extends Controller
             ->pluck('pharmacist')
             ->filter();
 
+        if ($pharmacists->isEmpty()) {
+            $pharmacists = DB::table('pharmacists')
+                ->where('organization_id', $store->organization_id)
+                ->whereNull('deleted_at')
+                ->where('status', 'active')
+                ->get();
+        }
+
+        $config = $settings && $settings->configuration
+            ? (is_array($settings->configuration) ? $settings->configuration : (json_decode((string) $settings->configuration, true) ?: []))
+            : [];
+
+        $qrCode = DB::table('qr_codes')
+            ->where('store_id', $store->id)
+            ->whereNull('deleted_at')
+            ->first();
+
         return view('public.store-website', [
             'store' => $store,
             'settings' => $settings,
@@ -44,6 +62,8 @@ class PublicStoreController extends Controller
             'address' => $primaryAddress,
             'drugLicenses' => $drugLicenses,
             'pharmacists' => $pharmacists,
+            'config' => $config,
+            'qrCode' => $qrCode,
         ]);
     }
 }

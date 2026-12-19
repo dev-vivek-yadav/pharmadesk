@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Filament\Facades\Filament;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +12,10 @@ class StoreWebsiteSetupService
 {
     public function getActiveMedicalStore($user): mixed
     {
+        if (class_exists(Filament::class) && ($tenant = Filament::getTenant())) {
+            return $tenant;
+        }
+
         if (method_exists($user, 'activeStore')) {
             return $user->activeStore;
         }
@@ -47,6 +52,35 @@ class StoreWebsiteSetupService
             ->where('store_id', $storeId)
             ->whereNull('deleted_at')
             ->first();
+        $license = DB::table('drug_licenses')
+            ->where('store_id', $storeId)
+            ->whereNull('deleted_at')
+            ->orderByDesc('id')
+            ->first();
+        $pharmacists = DB::table('pharmacists')
+            ->where('organization_id', $store->organization_id)
+            ->whereNull('deleted_at')
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($p) => [
+                'name' => $p->full_name ?? '',
+                'reg_no' => $p->registration_number ?? '',
+                'council' => $p->registration_council ?? 'Uttar Pradesh State Pharmacy Council',
+                'valid_until' => $p->registration_valid_until ?? '',
+                'phone' => $p->phone ?? '',
+            ])
+            ->values()
+            ->all();
+
+        if (empty($pharmacists)) {
+            $pharmacists = [[
+                'name' => '',
+                'reg_no' => '',
+                'council' => 'Uttar Pradesh State Pharmacy Council',
+                'valid_until' => '',
+                'phone' => '',
+            ]];
+        }
 
         $config = $settings && $settings->configuration
             ? (json_decode($settings->configuration, true) ?: [])
@@ -60,6 +94,13 @@ class StoreWebsiteSetupService
             'contact_phone' => $settings->contact_phone ?? $store->phone ?? '',
             'whatsapp_number' => $settings->whatsapp_number ?? '',
             'contact_email' => $settings->contact_email ?? $store->email ?? '',
+            'license_type' => $license->license_type ?? 'Form 20 & 21 (Retail)',
+            'license_number' => $license->license_number ?? '',
+            'license_holder_name' => $license->license_holder_name ?? '',
+            'issuing_authority' => $license->issuing_authority ?? 'Food Safety & Drug Administration (FSDA), Uttar Pradesh',
+            'license_issued_at' => $license->issued_at ?? '',
+            'license_expires_at' => $license->expires_at ?? '',
+            'pharmacists' => $pharmacists,
             'subdomain_slug' => $subdomain ? explode('.', $subdomain->domain)[0] : ($store->slug ?? ''),
             'enable_counter_qr' => (bool) ($qr?->id),
             'qr_label' => $qr->name ?? '',
@@ -99,7 +140,72 @@ class StoreWebsiteSetupService
         $fullSubdomain = "{$slug}.{$baseDomain}";
         $websiteStatus = $publishImmediately ? 'published' : 'draft';
 
-        return DB::transaction(function () use ($user, $storeId, $now, $payload, $slug, $fullSubdomain, $websiteStatus, $publishImmediately) {
+        return DB::transaction(function () use ($user, $store, $storeId, $now, $payload, $slug, $fullSubdomain, $websiteStatus, $publishImmediately) {
+            // 0. UP Govt Compliance: drug_licenses & pharmacists
+            if (! empty($payload['license_number'])) {
+                $existingLicense = DB::table('drug_licenses')
+                    ->where('store_id', $storeId)
+                    ->whereNull('deleted_at')
+                    ->orderByDesc('id')
+                    ->first();
+
+                $licenseData = [
+                    'organization_id' => $store->organization_id,
+                    'store_id' => $storeId,
+                    'license_number' => $payload['license_number'],
+                    'license_type' => $payload['license_type'] ?: 'Form 20 & 21 (Retail)',
+                    'license_holder_name' => $payload['license_holder_name'] ?: ($payload['website_name'] ?? 'Store Owner'),
+                    'issuing_authority' => $payload['issuing_authority'] ?: 'Food Safety & Drug Administration (FSDA), Uttar Pradesh',
+                    'issued_at' => ! empty($payload['license_issued_at']) ? $payload['license_issued_at'] : null,
+                    'expires_at' => ! empty($payload['license_expires_at']) ? $payload['license_expires_at'] : null,
+                    'status' => 'active',
+                    'updated_at' => $now,
+                ];
+
+                if ($existingLicense) {
+                    DB::table('drug_licenses')->where('id', $existingLicense->id)->update($licenseData);
+                } else {
+                    DB::table('drug_licenses')->insert(array_merge($licenseData, [
+                        'created_by' => $user->id,
+                        'created_at' => $now,
+                    ]));
+                }
+            }
+
+            $pharmacistsList = $payload['pharmacists'] ?? [];
+            foreach ($pharmacistsList as $p) {
+                $pName = trim((string) ($p['name'] ?? ''));
+                $pReg = trim((string) ($p['reg_no'] ?? ''));
+                if ($pName === '' || $pReg === '') {
+                    continue;
+                }
+
+                $existingPharmacist = DB::table('pharmacists')
+                    ->where('organization_id', $store->organization_id)
+                    ->where('registration_number', $pReg)
+                    ->whereNull('deleted_at')
+                    ->first();
+
+                $pharmacistData = [
+                    'organization_id' => $store->organization_id,
+                    'full_name' => $pName,
+                    'registration_number' => $pReg,
+                    'registration_council' => ! empty($p['council']) ? $p['council'] : 'Uttar Pradesh State Pharmacy Council',
+                    'registration_valid_until' => ! empty($p['valid_until']) ? $p['valid_until'] : null,
+                    'phone' => ! empty($p['phone']) ? $p['phone'] : null,
+                    'status' => 'active',
+                    'updated_at' => $now,
+                ];
+
+                if ($existingPharmacist) {
+                    DB::table('pharmacists')->where('id', $existingPharmacist->id)->update($pharmacistData);
+                } else {
+                    DB::table('pharmacists')->insert(array_merge($pharmacistData, [
+                        'created_at' => $now,
+                    ]));
+                }
+            }
+
             $configuration = [
                 'about_text' => $payload['about_text'] ?? '',
                 'services_text' => $payload['services_text'] ?? '',

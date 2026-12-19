@@ -38,7 +38,7 @@ class CreatePharmacist extends CreateRecord
             ],
             [
                 'status' => 'active',
-                'assigned_at' => now(),
+                'appointment_start_date' => now()->toDateString(),
             ]
         );
     }

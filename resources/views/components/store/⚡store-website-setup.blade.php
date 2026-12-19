@@ -2,6 +2,7 @@
 
 use App\Services\StoreWebsiteSetupService;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
@@ -12,30 +13,40 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
 {
     use WithFileUploads;
 
-    public int $step = 1; // 1: Identity & Logo | 2: Domain & QR | 3: Store Webpage Content | 4: SEO & Go Live | 5: Published
+    public int $step = 1; // 1: Store & Logo | 2: Drug Licence | 3: Pharmacists | 4: Domain & Content | 5: Live Status
 
     // Step 1: Medical Store Identity & Optional Logo
     public string $website_name = '';
     public string $tagline = '';
-    public $logo_file = null; // Optional upload; if empty, medical store name renders
+    public $logo_file = null;
     public ?string $existing_logo_path = null;
     public string $theme = 'medical-clean';
-    public string $primary_color = '#059669'; // emerald-600
+    public string $primary_color = '#059669';
     public string $contact_phone = '';
     public string $whatsapp_number = '';
     public string $contact_email = '';
 
-    // Step 2: Subdomain / Custom Domain & Counter QR
+    // Step 2: Drug Licence (UP Govt)
+    public string $license_type = 'Form 20 & 21 (Retail)';
+    public string $license_number = '';
+    public string $license_holder_name = '';
+    public string $issuing_authority = 'Food Safety & Drug Administration (FSDA), Uttar Pradesh';
+    public string $license_issued_at = '';
+    public string $license_expires_at = '';
+
+    // Step 3: Pharmacists (Optional, Multiple Allowed)
+    public array $pharmacists = [];
+
+    // Step 3: Subdomain / Custom Domain, Counter QR & Store Webpage Content
     public string $subdomain_slug = '';
     public string $base_domain = 'aushadhisaas.com';
     public string $custom_domain = '';
     public bool $enable_counter_qr = true;
     public string $qr_label = 'Scan for Medical Store Info';
-
-    // Step 3: Medical Store Webpage Content (About, Services, Timings, Compliance Display)
     public string $about_text = '';
     public string $services_text = '';
     public string $opening_hours = 'Mon - Sat: 9:00 AM - 9:30 PM';
+    public array $weekly_hours = [];
     public bool $show_license_section = true;
     public bool $show_pharmacist_section = true;
     public bool $show_weekly_stock_section = true;
@@ -46,6 +57,8 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
     public bool $robots_index = true;
     public bool $publish_immediately = true;
 
+    // Preview & Status
+    public string $previewMode = 'desktop'; // desktop | mobile
     public ?string $errorMessage = null;
     public ?string $publishedUrl = null;
     public bool $isPublished = false;
@@ -74,7 +87,7 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
         $defaultStoreName = (string) ($activeStore->name ?? 'Medical Store');
         $this->website_name = (string) ($draft['website_name'] ?? $defaultStoreName);
         $this->tagline = (string) ($draft['tagline'] ?? 'Trusted Local Medical Store & Pharmacy Services');
-        $this->existing_logo_path = $draft['logo_path'] ?? null; // Kept empty unless uploaded
+        $this->existing_logo_path = $draft['logo_path'] ?? null;
         $this->theme = (string) ($draft['theme'] ?? 'medical-clean');
         $this->primary_color = (string) ($draft['primary_color'] ?? '#059669');
 
@@ -82,20 +95,53 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
         $this->whatsapp_number = preg_replace('/\D+/', '', (string) ($draft['whatsapp_number'] ?? $this->contact_phone));
         $this->contact_email = (string) ($draft['contact_email'] ?? $activeStore->email ?? $user->email ?? '');
 
+        // Step 2: Drug Licence
+        $this->license_type = (string) ($draft['license_type'] ?? 'Form 20 & 21 (Retail)');
+        $this->license_number = (string) ($draft['license_number'] ?? '');
+        $this->license_holder_name = (string) ($draft['license_holder_name'] ?? ($user->name ?? ''));
+        $this->issuing_authority = (string) ($draft['issuing_authority'] ?? 'Food Safety & Drug Administration (FSDA), Uttar Pradesh');
+        $this->license_issued_at = (string) ($draft['license_issued_at'] ?? '');
+        $this->license_expires_at = (string) ($draft['license_expires_at'] ?? '');
+
+        // Step 3: Pharmacists (multiple)
+        $this->pharmacists = is_array($draft['pharmacists'] ?? null) && count($draft['pharmacists']) > 0
+            ? $draft['pharmacists']
+            : [[
+                'name' => '',
+                'reg_no' => '',
+                'council' => 'Uttar Pradesh State Pharmacy Council',
+                'valid_until' => '',
+                'phone' => '',
+            ]];
+
+        // Domain & Content
         $slugSource = $draft['subdomain_slug'] ?? $activeStore->slug ?? $defaultStoreName;
         $this->subdomain_slug = Str::slug((string) $slugSource) ?: 'medical-store';
         $this->custom_domain = (string) ($draft['custom_domain'] ?? '');
         $this->enable_counter_qr = (bool) ($draft['enable_counter_qr'] ?? true);
         $this->qr_label = (string) ($draft['qr_label'] ?? ($this->website_name . ' — Counter QR'));
 
-        $this->about_text = (string) ($draft['about_text'] ?? "{$this->website_name} is a retail medical store committed to providing genuine medicines, clear guidance, and reliable customer care.");
+        $this->about_text = (string) ($draft['about_text'] ?? "{$this->website_name} is a licensed retail medical store committed to providing genuine medicines, clear guidance, and reliable customer care.");
         $this->services_text = (string) ($draft['services_text'] ?? "Retail Medicines, Prescription Assistance, Weekly Stock Updates, Health Essentials");
         $this->opening_hours = (string) ($draft['opening_hours'] ?? 'Mon - Sat: 9:00 AM - 9:30 PM');
+        $defaultWeekly = [
+            'Monday' => ['open' => '09:00', 'close' => '21:30', 'closed' => false],
+            'Tuesday' => ['open' => '09:00', 'close' => '21:30', 'closed' => false],
+            'Wednesday' => ['open' => '09:00', 'close' => '21:30', 'closed' => false],
+            'Thursday' => ['open' => '09:00', 'close' => '21:30', 'closed' => false],
+            'Friday' => ['open' => '09:00', 'close' => '21:30', 'closed' => false],
+            'Saturday' => ['open' => '09:00', 'close' => '21:30', 'closed' => false],
+            'Sunday' => ['open' => '10:00', 'close' => '14:00', 'closed' => true],
+        ];
+        $this->weekly_hours = is_array($draft['weekly_hours'] ?? null) && count($draft['weekly_hours']) === 7
+            ? $draft['weekly_hours']
+            : $defaultWeekly;
 
         $this->show_license_section = (bool) ($draft['show_license_section'] ?? true);
         $this->show_pharmacist_section = (bool) ($draft['show_pharmacist_section'] ?? true);
         $this->show_weekly_stock_section = (bool) ($draft['show_weekly_stock_section'] ?? true);
 
+        // SEO
         $this->meta_title = (string) ($draft['meta_title'] ?? ($this->website_name . ' | Medical Store'));
         $this->meta_description = (string) ($draft['meta_description'] ?? Str::limit($this->about_text, 155));
         $this->robots_index = (bool) ($draft['robots_index'] ?? true);
@@ -117,6 +163,70 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
         $this->subdomain_slug = Str::slug($value);
     }
 
+    public function updatedWeeklyHours($value, string $key): void
+    {
+        // When Monday's open/close/closed changes, auto-fill Tue-Sat (and Sun if not closed)
+        if (str_starts_with($key, 'Monday.')) {
+            $field = substr($key, strlen('Monday.'));
+            foreach (['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as $day) {
+                if (isset($this->weekly_hours[$day])) {
+                    $this->weekly_hours[$day][$field] = $value;
+                }
+            }
+        }
+
+        $this->syncOpeningHoursSummary();
+    }
+
+    public function copyMondayToAll(): void
+    {
+        $mon = $this->weekly_hours['Monday'] ?? ['open' => '09:00', 'close' => '21:30', 'closed' => false];
+        foreach (array_keys($this->weekly_hours) as $day) {
+            $this->weekly_hours[$day] = $mon;
+        }
+        $this->syncOpeningHoursSummary();
+    }
+
+    protected function syncOpeningHoursSummary(): void
+    {
+        $parts = [];
+        foreach ($this->weekly_hours as $day => $hours) {
+            $short = substr($day, 0, 3);
+            $parts[] = ! empty($hours['closed'])
+                ? "{$short}: Closed"
+                : "{$short}: {$hours['open']} - {$hours['close']}";
+        }
+        $this->opening_hours = implode(' | ', $parts);
+    }
+
+    public function addPharmacist(): void
+    {
+        $this->pharmacists[] = [
+            'name' => '',
+            'reg_no' => '',
+            'council' => 'Uttar Pradesh State Pharmacy Council',
+            'valid_until' => '',
+            'phone' => '',
+        ];
+    }
+
+    public function removePharmacist(int $index): void
+    {
+        if (count($this->pharmacists) <= 1) {
+            $this->pharmacists = [[
+                'name' => '',
+                'reg_no' => '',
+                'council' => 'Uttar Pradesh State Pharmacy Council',
+                'valid_until' => '',
+                'phone' => '',
+            ]];
+            return;
+        }
+
+        unset($this->pharmacists[$index]);
+        $this->pharmacists = array_values($this->pharmacists);
+    }
+
     protected function payload(): array
     {
         return [
@@ -128,6 +238,13 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
             'contact_phone' => $this->contact_phone,
             'whatsapp_number' => $this->whatsapp_number,
             'contact_email' => $this->contact_email,
+            'license_type' => $this->license_type,
+            'license_number' => $this->license_number,
+            'license_holder_name' => $this->license_holder_name,
+            'issuing_authority' => $this->issuing_authority,
+            'license_issued_at' => $this->license_issued_at,
+            'license_expires_at' => $this->license_expires_at,
+            'pharmacists' => $this->pharmacists,
             'subdomain_slug' => $this->subdomain_slug,
             'base_domain' => $this->base_domain,
             'custom_domain' => $this->custom_domain,
@@ -136,6 +253,7 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
             'about_text' => $this->about_text,
             'services_text' => $this->services_text,
             'opening_hours' => $this->opening_hours,
+            'weekly_hours' => $this->weekly_hours,
             'show_license_section' => $this->show_license_section,
             'show_pharmacist_section' => $this->show_pharmacist_section,
             'show_weekly_stock_section' => $this->show_weekly_stock_section,
@@ -191,6 +309,20 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
                 $this->logo_file = null;
             }
         } elseif ($this->step === 2) {
+            $this->validate([
+                'license_type' => ['required', 'string', 'max:100'],
+                'license_number' => ['nullable', 'string', 'max:100'],
+                'license_holder_name' => ['nullable', 'string', 'max:150'],
+                'issuing_authority' => ['required', 'string', 'max:200'],
+                'license_issued_at' => ['nullable', 'date'],
+                'license_expires_at' => ['nullable', 'date'],
+            ]);
+        } elseif ($this->step === 3) {
+            // Optional: user can skip or add 1+ pharmacists
+            foreach ($this->pharmacists as $i => $p) {
+                $this->pharmacists[$i]['phone'] = preg_replace('/\D+/', '', (string) ($p['phone'] ?? ''));
+            }
+        } elseif ($this->step === 4) {
             $this->subdomain_slug = Str::slug($this->subdomain_slug);
 
             $this->validate([
@@ -198,9 +330,6 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
                 'custom_domain' => ['nullable', 'string', 'max:255'],
                 'enable_counter_qr' => ['boolean'],
                 'qr_label' => ['nullable', 'string', 'max:150'],
-            ]);
-        } elseif ($this->step === 3) {
-            $this->validate([
                 'about_text' => ['required', 'string', 'min:10', 'max:2000'],
                 'services_text' => ['required', 'string', 'min:3', 'max:1000'],
                 'opening_hours' => ['required', 'string', 'min:3', 'max:200'],
@@ -215,15 +344,20 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
             if (blank($this->meta_description)) {
                 $this->meta_description = Str::limit($this->about_text, 155);
             }
-        } elseif ($this->step === 4) {
-            $this->validate([
-                'meta_title' => ['required', 'string', 'min:2', 'max:255'],
-                'meta_description' => ['nullable', 'string', 'max:500'],
-                'robots_index' => ['boolean'],
-                'publish_immediately' => ['boolean'],
-            ]);
         }
 
+        $this->step = min(5, $this->step + 1);
+        $websiteSetupService->saveDraft($user, $this->step, $this->payload());
+    }
+
+    public function skipStep(StoreWebsiteSetupService $websiteSetupService): void
+    {
+        $user = Auth::user();
+        if (! $user) {
+            $this->redirectRoute('store.login', navigate: true);
+            return;
+        }
+        $this->resetErrorBag();
         $this->step = min(5, $this->step + 1);
         $websiteSetupService->saveDraft($user, $this->step, $this->payload());
     }
@@ -238,10 +372,32 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
             return;
         }
 
+        $this->subdomain_slug = Str::slug($this->subdomain_slug);
+        $this->validate([
+            'subdomain_slug' => ['required', 'string', 'min:2', 'max:100', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/'],
+            'custom_domain' => ['nullable', 'string', 'max:255'],
+            'enable_counter_qr' => ['boolean'],
+            'qr_label' => ['nullable', 'string', 'max:150'],
+            'about_text' => ['required', 'string', 'min:10', 'max:2000'],
+            'services_text' => ['required', 'string', 'min:3', 'max:1000'],
+            'opening_hours' => ['required', 'string', 'min:3', 'max:200'],
+            'show_license_section' => ['boolean'],
+            'show_pharmacist_section' => ['boolean'],
+            'show_weekly_stock_section' => ['boolean'],
+        ]);
+
+        // Auto-fill SEO in backend
+        $this->meta_title = trim($this->website_name) !== ''
+            ? trim($this->website_name) . ' | Medical Store & Pharmacy'
+            : 'Medical Store & Pharmacy';
+        $this->meta_description = Str::limit(trim($this->about_text), 155);
+        $this->robots_index = true;
+        $this->publish_immediately = true;
+
         try {
-            $result = $websiteSetupService->saveAndPublish($user, $this->payload(), $this->publish_immediately);
+            $result = $websiteSetupService->saveAndPublish($user, $this->payload(), true);
             $this->publishedUrl = $result['url'] ?? ("https://{$this->subdomain_slug}.{$this->base_domain}");
-            $this->isPublished = (bool) ($result['published'] ?? $this->publish_immediately);
+            $this->isPublished = (bool) ($result['published'] ?? true);
             $this->step = 5;
         } catch (\Throwable $e) {
             report($e);
@@ -251,500 +407,431 @@ new #[Layout('layouts.store-full')] #[Title('Medical Store Website Setup')] clas
 };
 ?>
 
-<div class="w-full max-w-6xl mx-auto px-3 sm:px-6 py-4">
+<div class="w-full max-w-4xl mx-auto px-3 sm:px-6 py-4">
     @php
-    $steps = [
-    1 => 'Store & Logo',
-    2 => 'Domain & QR',
-    3 => 'Store Webpage',
-    4 => 'SEO & Publish',
-    5 => 'Live Status',
-    ];
-    $displayStoreName = trim($website_name) !== '' ? trim($website_name) : 'Medical Store';
-    $previewSubdomainUrl = ($subdomain_slug ?: 'medical-store') . '.' . $base_domain;
-    $logoUrl = $logo_file
-    ? $logo_file->temporaryUrl()
-    : ($existing_logo_path ? Storage::url($existing_logo_path) : null);
+        $steps = [
+            1 => 'Store & Logo',
+            2 => 'Drug Licence',
+            3 => 'Pharmacists',
+            4 => 'Domain & Content',
+            5 => 'Live Status',
+        ];
+        $displayStoreName = trim($website_name) !== '' ? trim($website_name) : 'Medical Store';
+        $previewSubdomainUrl = ($subdomain_slug ?: 'medical-store') . '.' . $base_domain;
+        $logoUrl = $logo_file
+            ? $logo_file->temporaryUrl()
+            : ($existing_logo_path ? Storage::url($existing_logo_path) : null);
+        $servicesList = array_filter(array_map('trim', explode(',', $services_text)));
+        $filledPharmacists = array_values(array_filter($pharmacists, fn ($p) => trim((string) ($p['name'] ?? '')) !== '' || trim((string) ($p['reg_no'] ?? '')) !== ''));
     @endphp
 
     {{-- Top Progress Card --}}
     <div class="bg-white ring-1 ring-slate-950/5 rounded-2xl shadow-sm p-4 sm:p-6 mb-5">
-        <div
-            class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs font-medium text-slate-500 mb-2.5">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs font-medium text-slate-500 mb-2.5">
             <div class="flex items-center gap-2">
-                <span
-                    class="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold ring-1 ring-emerald-600/20">
-                    Medical Store Website
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold ring-1 ring-emerald-600/20">
+                    UP Medical Store Website Builder
                 </span>
                 <span>Step {{ $step }} of 5 &bull; <strong class="text-slate-800">{{ $steps[$step] }}</strong></span>
             </div>
-            <span>{{ (int) round(($step / 5) * 100) }}% Complete</span>
+            <div class="flex items-center gap-3">
+                <span>{{ (int) round(($step / 5) * 100) }}% Complete</span>
+                <a href="{{ url('/store') }}" class="text-emerald-700 hover:text-emerald-800 font-semibold underline-offset-2 hover:underline">
+                    Back to Dashboard
+                </a>
+            </div>
         </div>
 
         <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mb-3">
             <div class="h-full bg-emerald-600 rounded-full transition-all duration-300"
-                style="width: {{ (int) round(($step / 5) * 100) }}%"></div>
+                 style="width: {{ (int) round(($step / 5) * 100) }}%"></div>
         </div>
 
-        <div class="grid grid-cols-5 gap-2 text-[11px]">
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
             @foreach ($steps as $num => $label)
-            <button type="button" @if ($num < $step && $step < 5) wire:click="goToStep({{ $num }})" @endif
-                class="truncate text-left py-1 px-2 rounded-lg transition {{ $step === $num ? 'bg-emerald-50 text-emerald-700 font-semibold ring-1 ring-emerald-600/20' : ($num < $step ? 'text-slate-700 hover:bg-slate-50 cursor-pointer' : 'text-slate-400 cursor-default') }}">
-                {{ $num }}. {{ $label }}
-            </button>
+                <button type="button"
+                        @if ($num < $step && $step < 5) wire:click="goToStep({{ $num }})" @endif
+                        class="truncate text-left py-1.5 px-2.5 rounded-lg transition {{ $step === $num ? 'bg-emerald-50 text-emerald-700 font-semibold ring-1 ring-emerald-600/20' : ($num < $step ? 'text-slate-700 hover:bg-slate-50 cursor-pointer' : 'text-slate-400 cursor-default') }}">
+                    {{ $num }}. {{ $label }}
+                </button>
             @endforeach
         </div>
     </div>
 
-    {{-- Full-Page 2-Column Workspace: Left Form Wizard | Right Live Medical Store Preview --}}
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    @if ($errorMessage)
+        <div class="mb-4 rounded-xl bg-red-50 border border-red-200 p-3.5 text-sm text-red-700">
+            {{ $errorMessage }}
+        </div>
+    @endif
 
-        {{-- Left Column (7 cols): Form Steps --}}
-        <div class="lg:col-span-7 bg-white ring-1 ring-slate-950/5 rounded-2xl shadow-sm p-6 sm:p-8">
+    {{-- Full-Width Form Wizard --}}
+    <div class="w-full">
 
-            {{-- Step 1: Medical Store Identity & Logo --}}
+        {{-- Form Wizard Card --}}
+        <div class="bg-white ring-1 ring-slate-950/5 rounded-2xl shadow-sm p-6 sm:p-8">
             @if ($step === 1)
-            <form wire:submit="nextStep" class="space-y-4">
-                <div>
-                    <h1 class="text-xl font-bold tracking-tight text-slate-950">Medical Store Identity &amp; Logo</h1>
-                    <p class="text-sm text-slate-500 mt-1">
-                        Set up your medical store webpage identity. Logo is optional—if left empty, your medical store
-                        name will display automatically.
-                    </p>
+                <div class="mb-5">
+                    <h2 class="text-lg font-bold text-slate-900">1. Store Identity &amp; Branding</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Set your medical store name, logo, theme color, and customer contact numbers.</p>
                 </div>
 
-                <div>
-                    <label for="website_name" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        Medical Store Name <span class="text-red-600">*</span>
-                    </label>
-                    <input id="website_name" type="text" wire:model.live.debounce.250ms="website_name"
-                        placeholder="e.g. Yadav Medical Store"
-                        class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none @error('website_name') ring-red-600 @enderror">
-                    @error('website_name') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p> @enderror
-                </div>
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Medical Store Name *</label>
+                        <input type="text" wire:model.live.debounce.300ms="website_name"
+                               class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                               placeholder="e.g. Yadav Medical Store">
+                        @error('website_name') <span class="mt-1 block text-xs text-red-600">{{ $message }}</span> @enderror
+                    </div>
 
-                <div>
-                    <label for="tagline" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        Tagline / Short Line <span class="text-slate-400 font-normal">(Optional)</span>
-                    </label>
-                    <input id="tagline" type="text" wire:model.defer="tagline"
-                        placeholder="e.g. Genuine Medicines & Licensed Pharmacist Care"
-                        class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none">
-                </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Tagline</label>
+                        <input type="text" wire:model.live.debounce.300ms="tagline"
+                               class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                               placeholder="Trusted Local Medical Store & Pharmacy Services">
+                    </div>
 
-                {{-- Optional Logo Upload (Empty by default; falls back to Medical Store Name) --}}
-                <div>
-                    <label for="logo_file" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        Medical Store Logo <span class="text-slate-400 font-normal">(Optional — leave empty to show
-                            store name)</span>
-                    </label>
-                    <div class="flex items-center gap-3 rounded-xl bg-slate-50 ring-1 ring-slate-950/10 p-3">
-                        @if ($logoUrl)
-                        <img src="{{ $logoUrl }}" alt="{{ $displayStoreName }}"
-                            class="h-12 w-12 rounded-lg object-cover bg-white ring-1 ring-slate-950/10 shrink-0">
-                        @else
-                        <div
-                            class="h-12 px-3 rounded-lg bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shrink-0 max-w-[140px] truncate">
-                            {{ $displayStoreName }}
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Theme</label>
+                            <select wire:model.live="theme" class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                                <option value="medical-clean">Medical Clean (Recommended)</option>
+                                <option value="pharmacy-modern">Pharmacy Modern</option>
+                                <option value="classic-care">Classic Care</option>
+                            </select>
                         </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Brand Color</label>
+                            <div class="flex items-center gap-2.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 shadow-sm">
+                                <input type="color" wire:model.live="primary_color" class="h-7 w-10 rounded border-0 cursor-pointer bg-transparent">
+                                <span class="text-xs font-mono text-slate-600">{{ $primary_color }}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Store Logo (Optional)</label>
+                        <input type="file" wire:model="logo_file" accept="image/*"
+                               class="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-600 shadow-sm file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100">
+                        @error('logo_file') <span class="mt-1 block text-xs text-red-600">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Contact Phone *</label>
+                            <input type="text" wire:model.live.debounce.300ms="contact_phone"
+                                   class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                                   placeholder="9876543210">
+                            @error('contact_phone') <span class="mt-1 block text-xs text-red-600">{{ $message }}</span> @enderror
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">WhatsApp Number</label>
+                            <input type="text" wire:model.live.debounce.300ms="whatsapp_number"
+                                   class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                                   placeholder="9876543210">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Contact Email</label>
+                        <input type="email" wire:model.live.debounce.300ms="contact_email"
+                               class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                               placeholder="store@example.com">
+                    </div>
+                </div>
+
+            @elseif ($step === 2)
+                <div class="mb-5">
+                    <h2 class="text-lg font-bold text-slate-900">2. UP Govt. Drug Licence Details</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Aligned with Uttar Pradesh FSDA norms. You can fill this now or skip and update later.</p>
+                </div>
+
+                <div class="space-y-4">
+                    <div class="rounded-xl bg-emerald-50/60 border border-emerald-200/70 p-3 text-xs text-emerald-800">
+                        Displaying your valid Drug Licence (Form 20/21) builds customer trust and meets UP retail pharmacy transparency standards.
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Licence Type</label>
+                            <select wire:model.live="license_type" class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                                <option value="Form 20 & 21 (Retail)">Form 20 &amp; 21 (Retail)</option>
+                                <option value="Form 20B & 21B (Wholesale)">Form 20B &amp; 21B (Wholesale)</option>
+                                <option value="Form 20, 21 & 20B, 21B">Both Retail &amp; Wholesale</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Drug Licence Number</label>
+                            <input type="text" wire:model.live.debounce.300ms="license_number"
+                                   class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                                   placeholder="e.g. UP-LKO-20-123456">
+                            @error('license_number') <span class="mt-1 block text-xs text-red-600">{{ $message }}</span> @enderror
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Licence Holder Name</label>
+                            <input type="text" wire:model.live.debounce.300ms="license_holder_name"
+                                   class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                                   placeholder="Proprietor / Partner Name">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Issuing Authority</label>
+                            <input type="text" wire:model.live.debounce.300ms="issuing_authority"
+                                   class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Licence Issued Date</label>
+                            <input type="date" wire:model.live="license_issued_at"
+                                   class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Licence Valid Until</label>
+                            <input type="date" wire:model.live="license_expires_at"
+                                   class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                        </div>
+                    </div>
+                </div>
+
+            @elseif ($step === 3)
+                <div class="mb-5 flex items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900">3. Appointed Pharmacists</h2>
+                        <p class="text-xs text-slate-500 mt-0.5">Add 1 or more registered pharmacists, or skip this step if you want to add later.</p>
+                    </div>
+                    <button type="button" wire:click="addPharmacist"
+                            class="shrink-0 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/20 hover:bg-emerald-100">
+                        + Add Pharmacist
+                    </button>
+                </div>
+
+                <div class="space-y-4">
+                    @foreach ($pharmacists as $idx => $pharmacist)
+                        <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-slate-700">Pharmacist #{{ $idx + 1 }}</span>
+                                @if (count($pharmacists) > 1)
+                                    <button type="button" wire:click="removePharmacist({{ $idx }})"
+                                            class="text-xs font-semibold text-red-600 hover:text-red-700">
+                                        Remove
+                                    </button>
+                                @endif
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+                                    <input type="text" wire:model.live.debounce.300ms="pharmacists.{{ $idx }}.name"
+                                           class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                                           placeholder="e.g. Rajesh Kumar Verma">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Registration No.</label>
+                                    <input type="text" wire:model.live.debounce.300ms="pharmacists.{{ $idx }}.reg_no"
+                                           class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                                           placeholder="e.g. UPPC-45678">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Pharmacy Council</label>
+                                    <input type="text" wire:model.live.debounce.300ms="pharmacists.{{ $idx }}.council"
+                                           class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Valid Until</label>
+                                    <input type="date" wire:model.live="pharmacists.{{ $idx }}.valid_until"
+                                           class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Phone (Optional)</label>
+                                    <input type="text" wire:model.live.debounce.300ms="pharmacists.{{ $idx }}.phone"
+                                           class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                                           placeholder="9876543210">
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+
+            @elseif ($step === 4)
+                <div class="mb-5">
+                    <h2 class="text-lg font-bold text-slate-900">4. Domain, Counter QR &amp; Webpage Content</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Choose your free subdomain, enable counter QR, and customize your store webpage.</p>
+                </div>
+
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Store Subdomain *</label>
+                        <div class="flex rounded-lg shadow-sm">
+                            <input type="text" wire:model.live.debounce.300ms="subdomain_slug"
+                                   class="flex-1 rounded-l-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                            <span class="inline-flex items-center px-3 rounded-r-lg border border-l-0 border-slate-300 bg-slate-50 text-slate-500 text-xs font-medium">
+                                .{{ $base_domain }}
+                            </span>
+                        </div>
+                        @error('subdomain_slug') <span class="mt-1 block text-xs text-red-600">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Custom Domain (Optional)</label>
+                        <input type="text" wire:model.live.debounce.300ms="custom_domain"
+                               class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                               placeholder="e.g. yadavmedical.in">
+                    </div>
+
+                    <div class="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <p class="text-xs font-semibold text-slate-800">Enable Counter QR Code</p>
+                                <p class="text-[11px] text-slate-500">Customers can scan at your counter to open your website.</p>
+                            </div>
+                            <input type="checkbox" wire:model.live="enable_counter_qr" class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600">
+                        </div>
+                        @if ($enable_counter_qr)
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1">Counter QR Label</label>
+                                <input type="text" wire:model.live.debounce.300ms="qr_label"
+                                       class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"
+                                       placeholder="Scan for Medical Store Info">
+                            </div>
+                        @endif
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">About Your Medical Store *</label>
+                        <textarea wire:model.live.debounce.300ms="about_text" rows="3"
+                                  class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition"></textarea>
+                        @error('about_text') <span class="mt-1 block text-xs text-red-600">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Services (comma-separated) *</label>
+                        <input type="text" wire:model.live.debounce.300ms="services_text"
+                               class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 transition">
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between mb-2">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700">Opening Hours (7 Days) *</label>
+                                <p class="text-[11px] text-slate-500">Fill Monday and Tue–Sat auto-fills automatically.</p>
+                            </div>
+                            <button type="button" wire:click="copyMondayToAll"
+                                    class="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-600/20 hover:bg-emerald-100">
+                                Copy Monday to All
+                            </button>
+                        </div>
+
+                        <div class="rounded-xl border border-slate-200 bg-slate-50/50 divide-y divide-slate-200/70">
+                            @foreach ($weekly_hours as $day => $hours)
+                                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2">
+                                    <span class="w-24 text-xs font-semibold text-slate-700">{{ $day }}</span>
+
+                                    <div class="flex items-center gap-2 flex-1">
+                                        <input type="time" wire:model.live="weekly_hours.{{ $day }}.open"
+                                               @disabled(! empty($hours['closed']))
+                                               class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm disabled:bg-slate-100 disabled:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20">
+                                        <span class="text-xs text-slate-400">to</span>
+                                        <input type="time" wire:model.live="weekly_hours.{{ $day }}.close"
+                                               @disabled(! empty($hours['closed']))
+                                               class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 shadow-sm disabled:bg-slate-100 disabled:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20">
+                                    </div>
+
+                                    <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer shrink-0">
+                                        <input type="checkbox" wire:model.live="weekly_hours.{{ $day }}.closed"
+                                               class="h-3.5 w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-500">
+                                        <span>Closed</span>
+                                    </label>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                        <label class="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                            <input type="checkbox" wire:model.live="show_license_section" class="rounded text-emerald-600">
+                            <span>Show Licence</span>
+                        </label>
+                        <label class="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                            <input type="checkbox" wire:model.live="show_pharmacist_section" class="rounded text-emerald-600">
+                            <span>Show Pharmacist</span>
+                        </label>
+                        <label class="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                            <input type="checkbox" wire:model.live="show_weekly_stock_section" class="rounded text-emerald-600">
+                            <span>Show Stock Info</span>
+                        </label>
+                    </div>
+                </div>
+
+            @elseif ($step === 5)
+                <div class="text-center py-6 space-y-4">
+                    <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+                        <svg class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                        </svg>
+                    </div>
+                    <h2 class="text-xl font-bold text-slate-900">
+                        {{ $isPublished ? 'Your Medical Store Website is Live!' : 'Website Saved as Draft' }}
+                    </h2>
+                    <p class="text-sm text-slate-600 max-w-md mx-auto">
+                        All store details, UP Govt. Drug Licence &amp; Pharmacist compliance records, and SEO settings have been saved.
+                    </p>
+                    <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs font-mono text-slate-700">
+                        {{ $publishedUrl ?? ('https://' . $previewSubdomainUrl) }}
+                    </div>
+                    <div class="flex flex-wrap justify-center gap-3 pt-2">
+                        <button type="button" wire:click="goToStep(1)"
+                                class="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                            Edit Details
+                        </button>
+                        <a href="{{ url('/store') }}"
+                           class="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700">
+                            Go to Dashboard
+                        </a>
+                    </div>
+                </div>
+            @endif
+
+            {{-- Wizard Footer Navigation --}}
+            @if ($step < 5)
+                <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+                    @if ($step > 1)
+                        <button type="button" wire:click="goToStep({{ $step - 1 }})"
+                                class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                            &larr; Previous
+                        </button>
+                    @else
+                        <span></span>
+                    @endif
+
+                    <div class="flex items-center gap-2.5">
+                        @if (in_array($step, [2, 3]))
+                            <button type="button" wire:click="skipStep"
+                                    class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                                Skip for now
+                            </button>
                         @endif
 
-                        <div class="flex-1 min-w-0">
-                            <input id="logo_file" type="file" wire:model="logo_file" accept="image/*"
-                                class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer">
-                            <p class="text-[11px] text-slate-500 mt-1">
-                                PNG, JPG, WebP up to 2MB. No logo needed to publish your medical store page.
-                            </p>
-                        </div>
-                    </div>
-                    @error('logo_file') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p> @enderror
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                        <label for="contact_phone" class="block text-sm font-medium text-slate-950 mb-1.5">
-                            Medical Store Phone <span class="text-red-600">*</span>
-                        </label>
-                        <div
-                            class="flex rounded-lg bg-white shadow-xs ring-1 ring-inset ring-slate-950/10 focus-within:ring-2 focus-within:ring-inset focus-within:ring-emerald-600 overflow-hidden @error('contact_phone') ring-red-600 @enderror">
-                            <span
-                                class="inline-flex items-center px-3 bg-slate-50 text-slate-500 text-sm font-medium border-r border-slate-950/10 select-none">+91</span>
-                            <input id="contact_phone" type="tel" inputmode="numeric" maxlength="15"
-                                wire:model.defer="contact_phone" placeholder="9876543210"
-                                class="block w-full border-0 bg-transparent px-3 py-2 text-sm text-slate-950 outline-none">
-                        </div>
-                        @error('contact_phone') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p>
-                        @enderror
-                    </div>
-
-                    <div>
-                        <label for="whatsapp_number" class="block text-sm font-medium text-slate-950 mb-1.5">
-                            WhatsApp Number <span class="text-slate-400 font-normal">(Optional)</span>
-                        </label>
-                        <input id="whatsapp_number" type="tel" inputmode="numeric" maxlength="15"
-                            wire:model.defer="whatsapp_number" placeholder="9876543210"
-                            class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none">
+                        @if ($step < 4)
+                            <button type="button" wire:click="nextStep"
+                                    class="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700">
+                                Save &amp; Continue &rarr;
+                            </button>
+                        @else
+                            <button type="button" wire:click="publishMedicalStoreWebsite"
+                                    class="rounded-xl bg-emerald-600 px-6 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700">
+                                Publish Website Now
+                            </button>
+                        @endif
                     </div>
                 </div>
-
-                <div>
-                    <label for="contact_email" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        Contact Email <span class="text-slate-400 font-normal">(Optional)</span>
-                    </label>
-                    <input id="contact_email" type="email" wire:model.defer="contact_email"
-                        placeholder="store@medicalstore.in"
-                        class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none @error('contact_email') ring-red-600 @enderror">
-                    @error('contact_email') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p>
-                    @enderror
-                </div>
-
-                <div class="pt-2 flex justify-end">
-                    <button type="submit"
-                        class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-500 transition cursor-pointer">
-                        Save &amp; Continue to Domain &amp; QR &rarr;
-                    </button>
-                </div>
-            </form>
-
-            {{-- Step 2: Subdomain / Custom Domain & Counter QR --}}
-            @elseif ($step === 2)
-            <form wire:submit="nextStep" class="space-y-4">
-                <div>
-                    <h2 class="text-lg font-bold text-slate-950">Medical Store Domain &amp; Counter QR</h2>
-                    <p class="text-sm text-slate-500 mt-1">
-                        Choose your medical store web address and enable a counter QR code for customers.
-                    </p>
-                </div>
-
-                <div>
-                    <label for="subdomain_slug" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        Medical Store Subdomain <span class="text-red-600">*</span>
-                    </label>
-                    <div
-                        class="flex rounded-lg bg-white shadow-xs ring-1 ring-inset ring-slate-950/10 focus-within:ring-2 focus-within:ring-inset focus-within:ring-emerald-600 overflow-hidden @error('subdomain_slug') ring-red-600 @enderror">
-                        <input id="subdomain_slug" type="text" wire:model.live="subdomain_slug"
-                            placeholder="yadav-medical-store"
-                            class="block w-full border-0 bg-transparent px-3 py-2 text-sm text-slate-950 outline-none">
-                        <span
-                            class="inline-flex items-center px-3 bg-slate-50 text-slate-500 text-xs sm:text-sm font-medium border-l border-slate-950/10 select-none">
-                            .{{ $base_domain }}
-                        </span>
-                    </div>
-                    @error('subdomain_slug') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p>
-                    @enderror
-                </div>
-
-                <div>
-                    <label for="custom_domain" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        Custom Domain <span class="text-slate-400 font-normal">(Optional)</span>
-                    </label>
-                    <input id="custom_domain" type="text" wire:model.defer="custom_domain"
-                        placeholder="e.g. www.yadavmedicalstore.in"
-                        class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none">
-                </div>
-
-                <div class="rounded-xl bg-slate-50 ring-1 ring-slate-950/5 p-4 space-y-3">
-                    <label class="flex items-center justify-between gap-3 cursor-pointer">
-                        <div>
-                            <div class="text-sm font-semibold text-slate-950">Generate Counter QR Code</div>
-                            <div class="text-xs text-slate-500">Permanent redirect QR so customers can open your medical
-                                store page from the counter.</div>
-                        </div>
-                        <input type="checkbox" wire:model.live="enable_counter_qr"
-                            class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600">
-                    </label>
-
-                    @if ($enable_counter_qr)
-                    <div>
-                        <label for="qr_label" class="block text-xs font-medium text-slate-700 mb-1">
-                            QR Label on Counter Standee
-                        </label>
-                        <input id="qr_label" type="text" wire:model.defer="qr_label"
-                            class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-xs text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none">
-                    </div>
-                    @endif
-                </div>
-
-                <div class="pt-2 flex items-center justify-between gap-3">
-                    <button type="button" wire:click="goToStep(1)"
-                        class="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-700 ring-1 ring-inset ring-slate-950/10 hover:bg-slate-50 cursor-pointer">
-                        &larr; Back
-                    </button>
-                    <button type="submit"
-                        class="flex-1 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-500 cursor-pointer">
-                        Continue to Webpage Content &rarr;
-                    </button>
-                </div>
-            </form>
-
-            {{-- Step 3: Medical Store Webpage Content & Disclosure Sections --}}
-            @elseif ($step === 3)
-            <form wire:submit="nextStep" class="space-y-4">
-                <div>
-                    <h2 class="text-lg font-bold text-slate-950">Medical Store Webpage Content</h2>
-                    <p class="text-sm text-slate-500 mt-1">
-                        Fill simple details for your medical store webpage and choose which compliance/store blocks to
-                        display.
-                    </p>
-                </div>
-
-                <div>
-                    <label for="about_text" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        About the Medical Store <span class="text-red-600">*</span>
-                    </label>
-                    <textarea id="about_text" rows="3" wire:model.live.debounce.250ms="about_text"
-                        class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none @error('about_text') ring-red-600 @enderror"></textarea>
-                    @error('about_text') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p> @enderror
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                        <label for="services_text" class="block text-sm font-medium text-slate-950 mb-1.5">
-                            Medical Store Services <span class="text-red-600">*</span>
-                        </label>
-                        <input id="services_text" type="text" wire:model.defer="services_text"
-                            placeholder="Retail Medicines, OTC, Weekly Stock"
-                            class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none @error('services_text') ring-red-600 @enderror">
-                        @error('services_text') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p>
-                        @enderror
-                    </div>
-
-                    <div>
-                        <label for="opening_hours" class="block text-sm font-medium text-slate-950 mb-1.5">
-                            Store Timings <span class="text-red-600">*</span>
-                        </label>
-                        <input id="opening_hours" type="text" wire:model.defer="opening_hours"
-                            placeholder="Mon - Sat: 9:00 AM - 9:30 PM"
-                            class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none @error('opening_hours') ring-red-600 @enderror">
-                        @error('opening_hours') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p>
-                        @enderror
-                    </div>
-                </div>
-
-                <div class="rounded-xl bg-slate-50 ring-1 ring-slate-950/5 p-4 space-y-2.5 text-xs">
-                    <div class="font-semibold text-slate-900">Medical Store Webpage Sections (UP FSDA Ready)</div>
-
-                    <label class="flex items-center justify-between cursor-pointer">
-                        <span class="text-slate-700">Display Drug Licence &amp; Premises Details</span>
-                        <input type="checkbox" wire:model.live="show_license_section"
-                            class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600">
-                    </label>
-
-                    <label class="flex items-center justify-between cursor-pointer">
-                        <span class="text-slate-700">Display Registered Pharmacist (Name, Reg. No. &amp; Photo)</span>
-                        <input type="checkbox" wire:model.live="show_pharmacist_section"
-                            class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600">
-                    </label>
-
-                    <label class="flex items-center justify-between cursor-pointer">
-                        <span class="text-slate-700">Display Weekly Updated Medicine Stock Section</span>
-                        <input type="checkbox" wire:model.live="show_weekly_stock_section"
-                            class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600">
-                    </label>
-                </div>
-
-                <div class="pt-2 flex items-center justify-between gap-3">
-                    <button type="button" wire:click="goToStep(2)"
-                        class="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-700 ring-1 ring-inset ring-slate-950/10 hover:bg-slate-50 cursor-pointer">
-                        &larr; Back
-                    </button>
-                    <button type="submit"
-                        class="flex-1 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-500 cursor-pointer">
-                        Continue to SEO &amp; Go Live &rarr;
-                    </button>
-                </div>
-            </form>
-
-            {{-- Step 4: SEO & Go Live --}}
-            @elseif ($step === 4)
-            <div class="space-y-4">
-                <div>
-                    <h2 class="text-lg font-bold text-slate-950">SEO &amp; Publish Medical Store Website</h2>
-                    <p class="text-sm text-slate-500 mt-1">
-                        Review search settings and publish your medical store webpage.
-                    </p>
-                </div>
-
-                <div>
-                    <label for="meta_title" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        SEO Page Title <span class="text-red-600">*</span>
-                    </label>
-                    <input id="meta_title" type="text" wire:model.defer="meta_title"
-                        class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none @error('meta_title') ring-red-600 @enderror">
-                    @error('meta_title') <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p> @enderror
-                </div>
-
-                <div>
-                    <label for="meta_description" class="block text-sm font-medium text-slate-950 mb-1.5">
-                        SEO Meta Description <span class="text-slate-400 font-normal">(Optional)</span>
-                    </label>
-                    <textarea id="meta_description" rows="2" wire:model.defer="meta_description"
-                        class="block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-950 shadow-xs ring-1 ring-inset ring-slate-950/10 focus:ring-2 focus:ring-emerald-600 outline-none"></textarea>
-                </div>
-
-                <div class="rounded-xl bg-slate-50 ring-1 ring-slate-950/5 p-4 space-y-2.5 text-xs">
-                    <label class="flex items-center justify-between cursor-pointer">
-                        <span class="text-slate-700 font-medium">Allow Search Engines (Google) to Index Medical Store
-                            Page</span>
-                        <input type="checkbox" wire:model.live="robots_index"
-                            class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600">
-                    </label>
-
-                    <label class="flex items-center justify-between cursor-pointer">
-                        <span class="text-slate-700 font-medium">Publish Medical Store Website Immediately</span>
-                        <input type="checkbox" wire:model.live="publish_immediately"
-                            class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600">
-                    </label>
-                </div>
-
-                @if ($errorMessage)
-                <div class="rounded-lg bg-red-50 ring-1 ring-red-600/20 px-3.5 py-2.5 text-xs font-medium text-red-700">
-                    {{ $errorMessage }}
-                </div>
-                @endif
-
-                <div class="pt-2 flex items-center justify-between gap-3">
-                    <button type="button" wire:click="goToStep(3)"
-                        class="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-700 ring-1 ring-inset ring-slate-950/10 hover:bg-slate-50 cursor-pointer">
-                        &larr; Back
-                    </button>
-                    <button type="button" wire:click="publishMedicalStoreWebsite" wire:loading.attr="disabled"
-                        class="flex-1 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-500 cursor-pointer disabled:opacity-60">
-                        <span wire:loading.remove>
-                            {{ $publish_immediately ? 'Publish Medical Store Website →' : 'Save Medical Store Draft →'
-                            }}
-                        </span>
-                        <span wire:loading>Saving medical store website...</span>
-                    </button>
-                </div>
-            </div>
-
-            {{-- Step 5: Completed / Published --}}
-            @else
-            <div class="text-center py-4">
-                <div
-                    class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-emerald-50 ring-1 ring-emerald-600/20 text-emerald-600 text-xl font-bold mb-4">
-                    &#10003;
-                </div>
-                <h2 class="text-xl font-bold text-slate-950">
-                    {{ $isPublished ? 'Medical Store Website is Live!' : 'Medical Store Draft Saved!' }}
-                </h2>
-                <p class="text-sm text-slate-600 mt-2">
-                    Your webpage for <span class="font-semibold text-slate-900">{{ $displayStoreName }}</span> has been
-                    configured.
-                </p>
-
-                <div class="mt-4 rounded-xl bg-slate-50 ring-1 ring-slate-950/5 p-3.5 text-xs text-slate-700 break-all">
-                    <span class="font-semibold text-slate-900">Website URL:</span>
-                    <span class="text-emerald-700 font-medium">{{ $publishedUrl ?: ('https://' . $previewSubdomainUrl)
-                        }}</span>
-                </div>
-
-                <div class="mt-6 flex flex-col sm:flex-row gap-3">
-                    <a href="/store"
-                        class="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-500 transition">
-                        Go to Medical Store Dashboard &rarr;
-                    </a>
-                </div>
-            </div>
             @endif
         </div>
-
-        {{-- Right Column (5 cols): Live Medical Store Webpage Preview --}}
-        <div class="lg:col-span-5 bg-white ring-1 ring-slate-950/5 rounded-2xl shadow-sm p-5 sm:p-6 lg:sticky lg:top-5">
-            <div class="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-950/5">
-                <div>
-                    <div class="text-xs font-semibold text-slate-900">Live Medical Store Preview</div>
-                    <div class="text-[11px] text-slate-500 truncate">https://{{ $previewSubdomainUrl }}</div>
-                </div>
-                <span
-                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20">
-                    Preview
-                </span>
-            </div>
-
-            {{-- Mock Medical Store Webpage Card --}}
-            <div class="rounded-xl ring-1 ring-slate-950/10 overflow-hidden bg-slate-50/50">
-                {{-- Header: Logo if uploaded, otherwise Medical Store Name --}}
-                <div class="bg-white p-4 border-b border-slate-950/5 flex items-center justify-between gap-3">
-                    <div class="flex items-center gap-3 min-w-0">
-                        @if ($logoUrl)
-                        <img src="{{ $logoUrl }}" alt="{{ $displayStoreName }}"
-                            class="h-10 w-10 rounded-lg object-cover ring-1 ring-slate-950/10 shrink-0">
-                        @endif
-                        <div class="min-w-0">
-                            <div class="text-sm font-bold text-slate-950 truncate">{{ $displayStoreName }}</div>
-                            @if (filled($tagline))
-                            <div class="text-[11px] text-slate-500 truncate">{{ $tagline }}</div>
-                            @endif
-                        </div>
-                    </div>
-                    @if (filled($contact_phone))
-                    <span
-                        class="shrink-0 inline-flex items-center px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold">
-                        +91 {{ $contact_phone }}
-                    </span>
-                    @endif
-                </div>
-
-                {{-- Body Sections --}}
-                <div class="p-4 space-y-3 text-xs">
-                    <div class="bg-white rounded-lg p-3 ring-1 ring-slate-950/5">
-                        <div class="font-semibold text-slate-900 mb-1">About {{ $displayStoreName }}</div>
-                        <p class="text-slate-600 leading-relaxed">{{ $about_text ?: 'Medical store overview will appear
-                            here.' }}</p>
-                    </div>
-
-                    <div class="bg-white rounded-lg p-3 ring-1 ring-slate-950/5 space-y-1.5">
-                        <div class="font-semibold text-slate-900">Store Timings &amp; Services</div>
-                        <div class="text-slate-600"><span class="text-slate-400">Hours:</span> {{ $opening_hours ?: '—'
-                            }}</div>
-                        <div class="text-slate-600"><span class="text-slate-400">Services:</span> {{ $services_text ?:
-                            '—' }}</div>
-                    </div>
-
-                    <div class="grid grid-cols-1 gap-2">
-                        @if ($show_license_section)
-                        <div
-                            class="bg-emerald-50/60 rounded-lg px-3 py-2 ring-1 ring-emerald-600/15 text-emerald-900 flex items-center justify-between">
-                            <span class="font-medium">Drug Licence &amp; Premises</span>
-                            <span class="text-[11px] font-semibold">Displayed</span>
-                        </div>
-                        @endif
-
-                        @if ($show_pharmacist_section)
-                        <div
-                            class="bg-emerald-50/60 rounded-lg px-3 py-2 ring-1 ring-emerald-600/15 text-emerald-900 flex items-center justify-between">
-                            <span class="font-medium">Registered Pharmacist Details</span>
-                            <span class="text-[11px] font-semibold">Displayed</span>
-                        </div>
-                        @endif
-
-                        @if ($show_weekly_stock_section)
-                        <div
-                            class="bg-emerald-50/60 rounded-lg px-3 py-2 ring-1 ring-emerald-600/15 text-emerald-900 flex items-center justify-between">
-                            <span class="font-medium">Weekly Medicine Stock</span>
-                            <span class="text-[11px] font-semibold">Enabled</span>
-                        </div>
-                        @endif
-                    </div>
-
-                    @if ($enable_counter_qr)
-                    <div
-                        class="bg-white rounded-lg p-3 ring-1 ring-slate-950/5 flex items-center justify-between gap-2">
-                        <div class="min-w-0">
-                            <div class="font-semibold text-slate-900 truncate">{{ $qr_label ?: 'Counter QR Code' }}
-                            </div>
-                            <div class="text-[11px] text-slate-500 truncate">{{ $previewSubdomainUrl }}</div>
-                        </div>
-                        <span class="px-2 py-1 rounded bg-slate-100 text-slate-700 text-[11px] font-semibold shrink-0">
-                            QR Ready
-                        </span>
-                    </div>
-                    @endif
-                </div>
-            </div>
-        </div>
-
     </div>
 </div>
